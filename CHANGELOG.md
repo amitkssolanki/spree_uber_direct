@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here.
 
+## Unreleased (proposed 0.1.5)
+
+No migration, no new host configuration.
+
+- **A canceled order gets no Uber Direct courier.** `DeliveryDispatchJob` runs after `order.completed` and retries for
+  minutes, so a staff cancel could land before the job (or a retry) and a courier was still booked.
+  `DeliveryDispatcher#call` now reads the order's state from the database before requesting a fresh quote and again
+  immediately before `create_delivery`, and refuses a canceled order: nothing is booked, no delivery mapping is written (an
+  earlier failed attempt's mapping is left as it was), a `dispatch_refused` warning is logged and
+  `delivery_dispatch_refused.spree_uber_direct` is instrumented with `reason: :order_canceled`. A courier already booked when the
+  cancel commits is not cancelled at Uber Direct (separate work).
+
 ## 0.1.4
 
 Reverses part of 0.1.1's own safety decision, deliberately: Robo Courier is now gated on the credential's

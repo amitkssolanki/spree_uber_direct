@@ -18,7 +18,17 @@ module SpreeUberDirect
   class DeliveryDispatcher
     def self.call(...) = new.call(...)
 
+    # Order states that must never get a courier. Spree's `cancel` event is the
+    # only way an order leaves `complete` for one of these.
+    REFUSED_ORDER_STATES = %w[canceled].freeze
+
     def call(order)
+      # A canceled order gets no courier (S1). Checked first, so a canceled
+      # order does not even request a fresh quote, and again immediately
+      # before the booking call below, so a cancel that lands while a quote
+      # is being requested is still honoured.
+      return refuse(order) if canceled?(order)
+
       quote_mapping = quote_mapping_for(order)
       return nil unless quote_mapping
 
@@ -26,6 +36,9 @@ module SpreeUberDirect
       return nil unless stock_location
 
       client = SpreeUberDirect::Client.for_store(order.store || Spree::Store.default)
+      # Last check before the external write that books the courier.
+      return refuse(order) if canceled?(order)
+
       response = client.create_delivery(build_payload(order, stock_location, quote_mapping, robo_courier: robo_courier?(client)))
 
       persist_delivery!(order, response)
@@ -37,6 +50,26 @@ module SpreeUberDirect
     end
 
     private
+
+    # Read from the database, never from the copy the job loaded: the job
+    # runs after `order.completed` and retries for minutes, and staff can
+    # cancel in between.
+    def canceled?(order)
+      REFUSED_ORDER_STATES.include?(Spree::Order.where(id: order.id).pick(:state))
+    end
+
+    # Nothing was sent and no delivery mapping is written (an earlier failed
+    # attempt's mapping is left as it was): a canceled order is not a failed
+    # dispatch. Not alerted: staff chose to cancel. Logged and instrumented so
+    # it can still be found.
+    def refuse(order)
+      Rails.logger.warn("[SpreeUberDirect] dispatch_refused: order #{order.number} was canceled; no courier was booked")
+      ActiveSupport::Notifications.instrument(
+        'delivery_dispatch_refused.spree_uber_direct',
+        reason: :order_canceled, order_number: order.number, store_id: order.store_id
+      )
+      nil
+    end
 
     def quote_mapping_for(order)
       existing = SpreeUberDirect::QuoteMapping.find_by(order: order)
