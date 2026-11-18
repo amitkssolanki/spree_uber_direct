@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## Unreleased (proposed 0.1.5)
+## 0.1.5
 
 No migration, no new host configuration.
 
